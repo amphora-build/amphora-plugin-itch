@@ -52,6 +52,7 @@
             android:name=".ItchSetupActivity"
             android:exported="false"
             android:label="@string/setup_title"
-            android:theme="@android:style/Theme.Material.Light.Dialog" />
+            android:theme="@style/Theme.AmphoraPlugin.Overlay"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

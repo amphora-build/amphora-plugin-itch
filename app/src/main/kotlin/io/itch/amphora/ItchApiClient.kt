@@ -102,13 +102,6 @@ internal class ItchApiClient(
                 byId.putIfAbsent(game.id, game)
             }
         }
-        // Brand-new account with empty library: surface free Windows games/demos so store isn't blank.
-        if (byId.isEmpty()) {
-            val featured = runCatching { searchGames("demo", page = 1, ownedKeyByGameId = emptyMap()).first }
-                .getOrDefault(emptyList())
-                .filter { it.pWindows && !it.requiresPurchase }
-            featured.forEach { byId.putIfAbsent(it.id, it) }
-        }
         return byId.values.toList()
     }
 
@@ -387,7 +380,7 @@ internal class ItchApiClient(
         private const val MAX_REDIRECTS = 5
         private const val MAX_PAGES = 25
         private const val MAX_COLLECTIONS = 10
-        private const val MAX_SEARCH_PAGES = 10
+        private const val MAX_SEARCH_PAGES = 20
         private const val DEFAULT_ITCH_PAGE_SIZE = 50
         private const val USER_AGENT = "AmphoraItchPlugin/0.1"
     }

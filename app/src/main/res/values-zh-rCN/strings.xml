@@ -6,8 +6,11 @@
     <string name="setup_caller">请求宿主：%1$s</string>
     <string name="setup_signed_in">已登录：%1$s</string>
     <string name="setup_api_key_hint">itch.io API Key</string>
-    <string name="setup_open_keys">前往 itch.io 获取 API Key</string>
-    <string name="setup_base_url_hint">自定义 API 地址（可选，默认 https://api.itch.io）</string>
+    <string name="setup_overline">ITCH.IO · 游戏来源</string>
+    <string name="setup_open_keys">前往 itch.io 获取 API Key ↗</string>
+    <string name="setup_advanced_show">高级选项 ▾</string>
+    <string name="setup_advanced_hide">高级选项 ▴</string>
+    <string name="setup_base_url_hint">自定义 API 地址（默认 https://api.itch.io）</string>
     <string name="setup_save">保存并验证</string>
     <string name="setup_verifying">正在验证…</string>
     <string name="setup_sign_out">退出登录</string>
@@ -25,4 +28,7 @@
     <string name="error_io">文件传输失败</string>
     <string name="notif_channel_name">itch.io 下载</string>
     <string name="notif_downloading">正在下载 %1$s</string>
+    <string name="feed_free">免费游戏</string>
+    <string name="feed_demos">免费试玩</string>
+    <string name="feed_pixel">像素独立</string>
 </resources>

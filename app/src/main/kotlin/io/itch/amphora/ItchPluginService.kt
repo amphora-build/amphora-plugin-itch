@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.ParcelFileDescriptor
 import app.amphora.plugin.ArtworkKind
 import app.amphora.plugin.Capability
+import app.amphora.plugin.CatalogFeed
 import app.amphora.plugin.CatalogPage
 import app.amphora.plugin.FileBroker
 import app.amphora.plugin.GameSourcePluginService
@@ -29,7 +30,7 @@ class ItchPluginService : GameSourcePluginService() {
     override val pluginId: String = PLUGIN_ID
     override val displayName: String get() = getString(R.string.plugin_name)
     override val implVersion: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0" }
-    override val capabilities: Int = Capability.CATALOG or Capability.INSTALL or Capability.SEARCH
+    override val capabilities: Int = Capability.CATALOG or Capability.INSTALL or Capability.SEARCH or Capability.FEEDS
 
     private val settings by lazy { ItchSettings(this) }
     private val installer by lazy { sharedInstaller(applicationContext) }
@@ -47,6 +48,20 @@ class ItchPluginService : GameSourcePluginService() {
             callerUid,
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        feeds = listOf(
+            CatalogFeed().apply {
+                id = FEED_DEMOS
+                label = getString(R.string.feed_demos)
+            },
+            CatalogFeed().apply {
+                id = FEED_FREE
+                label = getString(R.string.feed_free)
+            },
+            CatalogFeed().apply {
+                id = FEED_PIXEL
+                label = getString(R.string.feed_pixel)
+            },
         )
     }
 
@@ -75,6 +90,43 @@ class ItchPluginService : GameSourcePluginService() {
         } else {
             sliced.nextPageToken = if (hasMore) (itchPage + 1).toString() else null
         }
+        return sliced
+    }
+
+    override fun onListFeedGames(callerUid: Int, feedId: String, pageToken: String?, pageSize: Int): CatalogPage {
+        val query = when (feedId) {
+            FEED_DEMOS -> "demo"
+            FEED_FREE -> "free"
+            FEED_PIXEL -> "pixel"
+            else -> fail(PluginError.CODE_NOT_FOUND, R.string.error_unknown_game)
+        }
+        val client = requireClient()
+        val ownedKeys = synchronized(cacheLock) {
+            cachedCatalog?.games?.mapNotNull { g -> g.downloadKeyId?.let { g.id to it } }?.toMap().orEmpty()
+        }
+        var itchPage = pageToken?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val collected = ArrayList<ItchGame>()
+        val seen = HashSet<Long>()
+        var hasMore = false
+        // Fetch up to 2 itch pages when filtering to free Windows games so every scroll batch is dense.
+        var hops = 0
+        while (hops < 2 && collected.size < minOf(pageSize, 24)) {
+            val (found, more) = client.searchGames(query, page = itchPage, ownedKeyByGameId = ownedKeys)
+            hops++
+            hasMore = more
+            itchPage++
+            for (g in found) {
+                if (g.pWindows && !g.requiresPurchase && seen.add(g.id)) {
+                    collected += g
+                }
+            }
+            if (!more) break
+        }
+        rememberGames(collected)
+        val unsupported = getString(R.string.unsupported_no_windows)
+        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
+        val sliced = CatalogSlicer.slice(collected.map { it.toSummary(unsupported, paid) }, null, pageSize)
+        sliced.nextPageToken = if (hasMore) itchPage.toString() else null
         return sliced
     }
 
@@ -208,6 +260,9 @@ class ItchPluginService : GameSourcePluginService() {
 
     companion object {
         const val PLUGIN_ID = "io.itch"
+        private const val FEED_DEMOS = "demos"
+        private const val FEED_FREE = "free"
+        private const val FEED_PIXEL = "pixel"
         private const val CATALOG_TTL_MS = 60_000L
         private const val MAX_KNOWN_GAMES = 512
 
