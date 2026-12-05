@@ -59,9 +59,7 @@ internal class ItchApiClient(
 
     /**
      * Fetches the authenticated user's owned keys, collections and creator games, deduplicated by
-     * stable itch.io game ID (preserving `download_key_id` when present). When the user's personal
-     * library is empty, surfaces free Windows games/demos from `/search/games` so new accounts can
-     * immediately browse and install.
+     * stable itch.io game ID (preserving `download_key_id` when present).
      */
     fun fetchLibrary(): List<ItchGame> {
         val byId = LinkedHashMap<Long, ItchGame>()
@@ -127,6 +125,60 @@ internal class ItchApiClient(
         // itch.io's /search/games API currently caps results at page 1 (50 items).
         val hasMore = arr.length() >= perPage && page < MAX_SEARCH_PAGES && !normalizedBase.contains("api.itch.io")
         return out to hasMore
+    }
+
+    /**
+     * Fetches a real multi-page browse slice (`36` per page, up to 50 pages) from one of itch.io's
+     * 2-segment browse JSON feeds (e.g. `/games/free/platform-windows`, `/games/top-rated/platform-windows`).
+     *
+     * If running against a non-production/mock host, OR if itch.io/Cloudflare ever rejects or fails
+     * the web browse route (e.g. 403 challenge / 429 / network error), silently falls back to the
+     * official authenticated `api.itch.io/search/games` endpoint so the feed never breaks.
+     */
+    fun fetchBrowseChannel(
+        browsePath: String,
+        fallbackQuery: String,
+        freeOnly: Boolean = false,
+        page: Int = 1,
+        ownedKeyByGameId: Map<Long, Long> = emptyMap(),
+    ): Pair<List<ItchGame>, Boolean> {
+        if (!normalizedBase.contains("api.itch.io")) {
+            val (found, more) = searchGames(fallbackQuery, page = page, ownedKeyByGameId = ownedKeyByGameId)
+            val filtered = found.filter { it.pWindows && (!freeOnly || !it.requiresPurchase) }
+            return filtered to more
+        }
+        val p = page.coerceAtLeast(1)
+        val url = "https://itch.io$browsePath?page=$p&format=json"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = SYNC_TIMEOUT_MS
+            readTimeout = SYNC_TIMEOUT_MS
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        try {
+            val code = conn.responseCode
+            val body = readBody(conn, code)
+            if (code in 200..299) {
+                val json = parseJson(body)
+                val html = json.optString("content", "")
+                val numItems = json.optInt("num_items", 0)
+                val games = parseBrowseHtml(html, ownedKeyByGameId)
+                if (games.isNotEmpty() || p > 1) {
+                    val hasMore = numItems >= 36 && games.isNotEmpty() && p < MAX_BROWSE_PAGES
+                    return games to hasMore
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to official api.itch.io search fallback below.
+        } finally {
+            conn.disconnect()
+        }
+        // Page > 1 fallback stops cleanly rather than repeating page 1 search results.
+        if (p > 1) return emptyList<ItchGame>() to false
+        val (found, _) = searchGames(fallbackQuery, page = 1, ownedKeyByGameId = ownedKeyByGameId)
+        val filtered = found.filter { it.pWindows && (!freeOnly || !it.requiresPurchase) }
+        return filtered to false
     }
 
     fun fetchGame(gameId: Long, downloadKeyId: Long?): ItchGame? {
@@ -375,6 +427,65 @@ internal class ItchApiClient(
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
 
+    internal fun parseBrowseHtml(html: String, ownedKeyByGameId: Map<Long, Long>): List<ItchGame> {
+        val starts = RE_CELL_OPEN.findAll(html).toList()
+        val out = ArrayList<ItchGame>(starts.size)
+        val seen = HashSet<Long>()
+        for (i in starts.indices) {
+            val openMatch = starts[i]
+            val endIdx = if (i + 1 < starts.size) starts[i + 1].range.first else html.length
+            val cell = html.substring(openMatch.range.first, endIdx)
+            val id = RE_GAME_ID.find(openMatch.value)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+            if (!seen.add(id)) continue
+            val titleTag = RE_TITLE_TAG.find(cell) ?: continue
+            val title = unescapeHtml(titleTag.groupValues[1]).replace("\u200B", "").trim()
+            if (title.isEmpty()) continue
+            val storeUrl = (RE_HREF.find(titleTag.value) ?: RE_THUMB_HREF.find(cell))
+                ?.groupValues?.get(1)?.let(::unescapeHtml)
+            val coverUrl = (RE_LAZY_SRC.find(cell) ?: RE_IMG_SRC.find(cell))
+                ?.groupValues?.get(1)?.let(::unescapeHtml)
+            val summary = RE_TEXT.find(cell)?.groupValues?.get(1)?.let(::unescapeHtml)?.trim()?.ifEmpty { null }
+            val author = RE_AUTHOR.find(cell)?.groupValues?.get(1)?.let(::unescapeHtml)?.trim()?.ifEmpty { null }
+            val priceCents = RE_PRICE.find(cell)?.groupValues?.get(1)?.let(::parsePriceCents) ?: 0
+            out += ItchGame(
+                id = id,
+                title = title,
+                developer = author,
+                coverUrl = coverUrl,
+                stillCoverUrl = null,
+                pWindows = true,
+                downloadKeyId = ownedKeyByGameId[id],
+                summary = summary,
+                storeUrl = storeUrl,
+                minPriceCents = priceCents,
+                classification = "game",
+            )
+        }
+        return out
+    }
+
+    private fun parsePriceCents(raw: String): Int {
+        val cleaned = raw.trim().replace(",", "")
+        val match = RE_PRICE_NUMBER.find(cleaned) ?: return 0
+        val value = match.value.toDoubleOrNull() ?: return 0
+        return kotlin.math.round(value * 100.0).toInt().coerceAtLeast(0)
+    }
+
+    private fun unescapeHtml(raw: String): String {
+        val decoded = RE_NUMERIC_ENTITY.replace(raw) { m ->
+            val hex = m.groupValues[1]
+            val dec = m.groupValues[2]
+            val cp = if (hex.isNotEmpty()) hex.toIntOrNull(16) else dec.toIntOrNull(10)
+            if (cp != null && cp in 32..0x10FFFF) String(Character.toChars(cp)) else m.value
+        }
+        return decoded
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+    }
+
     companion object {
         const val SYNC_TIMEOUT_MS = 7_500
         const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
@@ -382,7 +493,21 @@ internal class ItchApiClient(
         private const val MAX_PAGES = 25
         private const val MAX_COLLECTIONS = 10
         private const val MAX_SEARCH_PAGES = 20
+        private const val MAX_BROWSE_PAGES = 50
         private const val DEFAULT_ITCH_PAGE_SIZE = 50
         private const val USER_AGENT = "AmphoraItchPlugin/0.1"
+
+        private val RE_CELL_OPEN = Regex("""<div\b[^>]*\bclass="game_cell\b[^>]*>""")
+        private val RE_GAME_ID = Regex("""\bdata-game_id="(\d+)"""")
+        private val RE_TITLE_TAG = Regex("""<a\b[^>]*\bclass="title game_link"[^>]*>([^<]+)</a>""")
+        private val RE_HREF = Regex("""\bhref="(https://[^"]+)"""")
+        private val RE_THUMB_HREF = Regex("""<a\b[^>]*\bclass="thumb_link game_link"[^>]*\bhref="(https://[^"]+)"""")
+        private val RE_LAZY_SRC = Regex("""\bdata-lazy_src="(https://[^"]+)"""")
+        private val RE_IMG_SRC = Regex("""\bsrc="(https://img\.itch\.zone/[^"]+)"""")
+        private val RE_TEXT = Regex("""\bclass="game_text"[^>]*>([^<]+)</div>""")
+        private val RE_AUTHOR = Regex("""\bclass="game_author"[^>]*><a\b[^>]*>([^<]+)</a>""")
+        private val RE_PRICE = Regex("""\bclass="price_value"[^>]*>([^<]+)<""")
+        private val RE_PRICE_NUMBER = Regex("""\d+(?:\.\d{1,2})?""")
+        private val RE_NUMERIC_ENTITY = Regex("""&#(?:x([0-9a-fA-F]+)|(\d+));""")
     }
 }

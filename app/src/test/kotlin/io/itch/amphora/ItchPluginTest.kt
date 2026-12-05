@@ -243,6 +243,56 @@ class ItchPluginTest {
     }
 
     @Test
+    fun `parseBrowseHtml extracts free and paid cards, prices, entities and dedups`() {
+        val html = """
+            <div dir="auto" data-game_id="1001" class="game_cell has_cover">
+              <a class="thumb_link game_link" href="https://dev1.itch.io/grave">
+                <img data-lazy_src="https://img.itch.zone/a.png" />
+              </a>
+              <a href="https://dev1.itch.io/grave" class="title game_link">&#x200B;Gravekeeper&#039;s &amp; Friends</a>
+              <div class="game_text">Climb &quot;Mt. &#x27;Madeline&#x27;&quot;</div>
+              <div class="game_author"><a href="https://dev1.itch.io">EXOK &amp; Co</a></div>
+            </div>
+            <div dir="auto" class="game_cell has_cover" data-game_id="1002">
+              <a class="thumb_link game_link" href="https://dev2.itch.io/paid">
+                <img class="lazy_loaded" src="https://img.itch.zone/b.jpg" />
+              </a>
+              <div class="price_value">$2.99</div>
+              <a class="title game_link" href="https://dev2.itch.io/paid">Paid Indie</a>
+              <div class="game_text">Worth it &lt;ok&gt;</div>
+              <div class="game_author"><a href="https://dev2.itch.io">IndieDev</a></div>
+            </div>
+            <div data-game_id="1003" class="game_cell has_cover">
+              <div class="price_value">$5</div>
+              <a href="https://dev3.itch.io/owned" class="title game_link">Owned Paid</a>
+            </div>
+            <div class="game_cell has_cover" data-game_id="1001">
+              <a href="https://dev1.itch.io/grave" class="title game_link">Duplicate</a>
+            </div>
+        """.trimIndent()
+        val client = ItchApiClient("https://api.itch.io", "k")
+        val games = client.parseBrowseHtml(html, ownedKeyByGameId = mapOf(1003L to 88L))
+
+        assertEquals(3, games.size)
+        assertEquals("Gravekeeper's & Friends", games[0].title)
+        assertEquals("EXOK & Co", games[0].developer)
+        assertEquals("Climb \"Mt. 'Madeline'\"", games[0].summary)
+        assertEquals("https://dev1.itch.io/grave", games[0].storeUrl)
+        assertEquals("https://img.itch.zone/a.png", games[0].coverUrl)
+        assertFalse(games[0].requiresPurchase)
+
+        assertEquals("Paid Indie", games[1].title)
+        assertEquals(299, games[1].minPriceCents)
+        assertTrue(games[1].requiresPurchase)
+        assertEquals("https://dev2.itch.io/paid", games[1].storeUrl)
+        assertEquals("https://img.itch.zone/b.jpg", games[1].coverUrl)
+
+        assertEquals(500, games[2].minPriceCents)
+        assertEquals(88L, games[2].downloadKeyId)
+        assertFalse(games[2].requiresPurchase)
+    }
+
+    @Test
     fun `installer downloads zip, extracts safely, verifies, and resumes across plugin restart`() {
         val zipBytes = buildZip(
             mapOf(

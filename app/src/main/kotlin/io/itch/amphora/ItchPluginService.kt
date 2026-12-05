@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.ParcelFileDescriptor
 import app.amphora.plugin.ArtworkKind
 import app.amphora.plugin.Capability
+import app.amphora.plugin.CatalogFeed
 import app.amphora.plugin.CatalogPage
 import app.amphora.plugin.FileBroker
 import app.amphora.plugin.GameSourcePluginService
@@ -29,7 +30,7 @@ class ItchPluginService : GameSourcePluginService() {
     override val pluginId: String = PLUGIN_ID
     override val displayName: String get() = getString(R.string.plugin_name)
     override val implVersion: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0" }
-    override val capabilities: Int = Capability.CATALOG or Capability.INSTALL or Capability.SEARCH
+    override val capabilities: Int = Capability.CATALOG or Capability.INSTALL or Capability.SEARCH or Capability.FEEDS
 
     private val settings by lazy { ItchSettings(this) }
     private val installer by lazy { sharedInstaller(applicationContext) }
@@ -48,6 +49,12 @@ class ItchPluginService : GameSourcePluginService() {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        feeds = BROWSE_CHANNELS.map { ch ->
+            CatalogFeed().apply {
+                id = ch.id
+                label = getString(ch.labelRes)
+            }
+        }
     }
 
     override fun onListGames(callerUid: Int, pageToken: String?, pageSize: Int): CatalogPage {
@@ -75,6 +82,29 @@ class ItchPluginService : GameSourcePluginService() {
         } else {
             sliced.nextPageToken = if (hasMore) (itchPage + 1).toString() else null
         }
+        return sliced
+    }
+
+    override fun onListFeedGames(callerUid: Int, feedId: String, pageToken: String?, pageSize: Int): CatalogPage {
+        val channel = BROWSE_CHANNELS.firstOrNull { it.id == feedId }
+            ?: fail(PluginError.CODE_NOT_FOUND, R.string.error_unknown_game)
+        val client = requireClient()
+        val ownedKeys = synchronized(cacheLock) {
+            cachedCatalog?.games?.mapNotNull { g -> g.downloadKeyId?.let { g.id to it } }?.toMap().orEmpty()
+        }
+        val pageNum = pageToken?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val (collected, hasMore) = client.fetchBrowseChannel(
+            browsePath = channel.browsePath,
+            fallbackQuery = channel.fallbackQuery,
+            freeOnly = channel.freeOnly,
+            page = pageNum,
+            ownedKeyByGameId = ownedKeys,
+        )
+        rememberGames(collected)
+        val unsupported = getString(R.string.unsupported_no_windows)
+        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
+        val sliced = CatalogSlicer.slice(collected.map { it.toSummary(unsupported, paid) }, null, pageSize)
+        sliced.nextPageToken = if (hasMore) (pageNum + 1).toString() else null
         return sliced
     }
 
@@ -206,9 +236,26 @@ class ItchPluginService : GameSourcePluginService() {
         val games: List<ItchGame>,
     )
 
+    private data class BrowseChannel(
+        val id: String,
+        val labelRes: Int,
+        val browsePath: String,
+        val fallbackQuery: String,
+        val freeOnly: Boolean = false,
+    )
+
     companion object {
         const val PLUGIN_ID = "io.itch"
         private const val CATALOG_TTL_MS = 60_000L
+
+        private val BROWSE_CHANNELS = listOf(
+            BrowseChannel("free", R.string.feed_free, "/games/free/platform-windows", "free", freeOnly = true),
+            BrowseChannel("top_rated", R.string.feed_top_rated, "/games/top-rated/platform-windows", "demo"),
+            BrowseChannel("newest", R.string.feed_newest, "/games/newest/platform-windows", "indie"),
+            BrowseChannel("action", R.string.feed_action, "/games/genre-action/platform-windows", "action"),
+            BrowseChannel("rpg", R.string.feed_rpg, "/games/genre-rpg/platform-windows", "rpg"),
+            BrowseChannel("pixel", R.string.feed_pixel, "/games/platform-windows/tag-pixel-art", "pixel"),
+        )
         private const val MAX_KNOWN_GAMES = 512
 
         private val cacheLock = Any()

@@ -31,4 +31,10 @@
     <string name="error_io">File transfer failed</string>
     <string name="notif_channel_name">itch.io Downloads</string>
     <string name="notif_downloading">Downloading %1$s</string>
+    <string name="feed_free">Popular Free</string>
+    <string name="feed_top_rated">Top Rated</string>
+    <string name="feed_newest">Newest</string>
+    <string name="feed_action">Action</string>
+    <string name="feed_rpg">RPG</string>
+    <string name="feed_pixel">Pixel Art</string>
 </resources>

@@ -31,4 +31,10 @@
     <string name="error_io">文件传输失败</string>
     <string name="notif_channel_name">itch.io 下载</string>
     <string name="notif_downloading">正在下载 %1$s</string>
+    <string name="feed_free">免费热门</string>
+    <string name="feed_top_rated">好评榜</string>
+    <string name="feed_newest">最新上架</string>
+    <string name="feed_action">动作</string>
+    <string name="feed_rpg">角色扮演</string>
+    <string name="feed_pixel">像素</string>
 </resources>
