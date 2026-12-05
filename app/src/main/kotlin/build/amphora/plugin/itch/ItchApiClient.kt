@@ -1,8 +1,8 @@
-package io.itch.amphora
+package build.amphora.plugin.itch
 
-import app.amphora.plugin.PluginError
-import app.amphora.plugin.PluginException
-import app.amphora.plugin.pluginError
+import build.amphora.plugin.PluginError
+import build.amphora.plugin.PluginException
+import build.amphora.plugin.pluginError
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject

@@ -1,4 +1,4 @@
-package io.itch.amphora
+package build.amphora.plugin.itch
 
 import android.content.Context
 

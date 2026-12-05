@@ -1,9 +1,9 @@
-package io.itch.amphora
+package build.amphora.plugin.itch
 
-import app.amphora.plugin.InstallResult
-import app.amphora.plugin.InstallState
-import app.amphora.plugin.LaunchTargetSpec
-import app.amphora.plugin.PluginError
+import build.amphora.plugin.InstallResult
+import build.amphora.plugin.InstallState
+import build.amphora.plugin.LaunchTargetSpec
+import build.amphora.plugin.PluginError
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File

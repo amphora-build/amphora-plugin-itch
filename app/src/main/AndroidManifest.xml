@@ -25,19 +25,19 @@
             android:exported="true"
             tools:ignore="ExportedService">
             <intent-filter>
-                <action android:name="app.amphora.action.GAME_SOURCE_PLUGIN" />
+                <action android:name="build.amphora.action.GAME_SOURCE_PLUGIN" />
             </intent-filter>
             <meta-data
-                android:name="app.amphora.plugin.api_version"
+                android:name="build.amphora.plugin.api_version"
                 android:value="1" />
             <meta-data
-                android:name="app.amphora.plugin.plugin_id"
+                android:name="build.amphora.plugin.plugin_id"
                 android:value="io.itch" />
             <meta-data
-                android:name="app.amphora.plugin.display_name"
+                android:name="build.amphora.plugin.display_name"
                 android:resource="@string/plugin_name" />
             <meta-data
-                android:name="app.amphora.plugin.homepage"
+                android:name="build.amphora.plugin.homepage"
                 android:value="https://github.com/amphora-build/amphora-plugin-itch" />
         </service>
 

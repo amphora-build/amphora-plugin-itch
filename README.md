@@ -1,6 +1,6 @@
 # amphora-plugin-itch
 
-Standalone **itch.io** Companion Plugin APK (`io.itch.amphora`, plugin ID `io.itch`) for [Amphora](https://github.com/amphora-build/amphora), built exclusively on the published `app.amphora:amphora-plugin-api` contract.
+Standalone **itch.io** Companion Plugin APK (`build.amphora.plugin.itch`, plugin ID `io.itch`) for [Amphora](https://github.com/amphora-build/amphora), built exclusively on the published `build.amphora:amphora-plugin-api` contract.
 
 ## Properties
 
@@ -22,5 +22,5 @@ Standalone **itch.io** Companion Plugin APK (`io.itch.amphora`, plugin ID `io.it
 3. Run the Amphora Protocol v1.0 TCK on a connected device:
    ```bash
    adb install -r app/build/outputs/apk/debug/app-debug.apk
-   PLUGIN_PKG=io.itch.amphora ../amphora-steam/tools/device/plugin-tck.sh
+   PLUGIN_PKG=build.amphora.plugin.itch ../amphora-steam/tools/device/plugin-tck.sh
    ```

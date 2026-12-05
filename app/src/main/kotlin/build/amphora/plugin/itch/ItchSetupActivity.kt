@@ -1,4 +1,4 @@
-package io.itch.amphora
+package build.amphora.plugin.itch
 
 import android.app.Activity
 import android.content.Intent
@@ -21,8 +21,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import app.amphora.plugin.PluginError
-import app.amphora.plugin.PluginException
+import build.amphora.plugin.PluginError
+import build.amphora.plugin.PluginException
 import java.util.concurrent.Executors
 
 /**
@@ -399,7 +399,7 @@ class ItchSetupActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
-        const val EXTRA_CALLER_UID = "io.itch.amphora.CALLER_UID"
+        const val EXTRA_CALLER_UID = "build.amphora.plugin.itch.CALLER_UID"
 
         // Exact Amphora dark palette tokens (ui/.../theme/Color.kt)
         private const val COLOR_SCRIM = 0x990B0C0E.toInt()

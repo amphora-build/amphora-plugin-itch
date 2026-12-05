@@ -1,10 +1,10 @@
-package io.itch.amphora
+package build.amphora.plugin.itch
 
-import app.amphora.plugin.CatalogPage
-import app.amphora.plugin.GameVariant
-import app.amphora.plugin.LaunchTargetSpec
-import app.amphora.plugin.PluginContract
-import app.amphora.plugin.SourceGame
+import build.amphora.plugin.CatalogPage
+import build.amphora.plugin.GameVariant
+import build.amphora.plugin.LaunchTargetSpec
+import build.amphora.plugin.PluginContract
+import build.amphora.plugin.SourceGame
 import java.util.Locale
 
 internal data class ItchUser(val id: Long, val username: String, val displayName: String) {

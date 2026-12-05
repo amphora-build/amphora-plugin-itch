@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "io.itch.amphora"
+    namespace = "build.amphora.plugin.itch"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.itch.amphora"
+        applicationId = "build.amphora.plugin.itch"
         minSdk = 31
         targetSdk = 37
         versionCode = 1
@@ -48,7 +48,7 @@ android {
 }
 
 dependencies {
-    implementation("app.amphora:amphora-plugin-api:0.2.0")
+    implementation("build.amphora:amphora-plugin-api:0.2.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
