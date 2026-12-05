@@ -60,8 +60,7 @@ class ItchPluginService : GameSourcePluginService() {
     override fun onListGames(callerUid: Int, pageToken: String?, pageSize: Int): CatalogPage {
         val games = cachedLibrary(forceRefresh = pageToken == null)
         val unsupported = getString(R.string.unsupported_no_windows)
-        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
-        return CatalogSlicer.slice(games.map { it.toSummary(unsupported, paid) }, pageToken, pageSize)
+        return CatalogSlicer.slice(games.map { it.toSummary(unsupported) }, pageToken, pageSize)
     }
 
     override fun onSearchGames(callerUid: Int, query: String, pageToken: String?, pageSize: Int): CatalogPage {
@@ -75,8 +74,7 @@ class ItchPluginService : GameSourcePluginService() {
         val (found, hasMore) = client.searchGames(clean, page = itchPage, ownedKeyByGameId = ownedKeys)
         rememberGames(found)
         val unsupported = getString(R.string.unsupported_no_windows)
-        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
-        val sliced = CatalogSlicer.slice(found.map { it.toSummary(unsupported, paid) }, null, pageSize)
+        val sliced = CatalogSlicer.slice(found.map { it.toSummary(unsupported) }, null, pageSize)
         if (hasMore && sliced.nextPageToken == null) {
             sliced.nextPageToken = (itchPage + 1).toString()
         } else {
@@ -102,8 +100,7 @@ class ItchPluginService : GameSourcePluginService() {
         )
         rememberGames(collected)
         val unsupported = getString(R.string.unsupported_no_windows)
-        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
-        val sliced = CatalogSlicer.slice(collected.map { it.toSummary(unsupported, paid) }, null, pageSize)
+        val sliced = CatalogSlicer.slice(collected.map { it.toSummary(unsupported) }, null, pageSize)
         sliced.nextPageToken = if (hasMore) (pageNum + 1).toString() else null
         return sliced
     }
@@ -114,13 +111,12 @@ class ItchPluginService : GameSourcePluginService() {
         val known = lookupKnownGame(gameId)
         val game = known ?: client.fetchGame(gameId, downloadKeyId = null) ?: return null
         rememberGames(listOf(game))
-        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
         val unsupported = getString(R.string.unsupported_no_windows)
         if (game.requiresPurchase) {
-            return game.toDetail(emptyList(), unsupported, paid)
+            return game.toDetail(emptyList(), unsupported)
         }
         val uploads = client.fetchUploads(game.id, game.downloadKeyId)
-        return game.toDetail(uploads, unsupported, paid)
+        return game.toDetail(uploads, unsupported)
     }
 
     override fun onOpenArtwork(callerUid: Int, sourceGameId: String, kind: String): ParcelFileDescriptor? {

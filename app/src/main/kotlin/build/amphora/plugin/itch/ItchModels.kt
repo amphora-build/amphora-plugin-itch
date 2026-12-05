@@ -30,45 +30,38 @@ internal data class ItchGame(
 
     fun formatPrice(): String = String.format(Locale.US, "$%.2f", minPriceCents / 100.0)
 
-    fun toSummary(unsupportedNoWindows: String, unsupportedPaid: (String) -> String = { "Paid ($it)" }): SourceGame =
-        SourceGame().apply {
-            sourceGameId = this@ItchGame.sourceGameId
-            title = this@ItchGame.title.ifBlank { "Game #$id" }
-            developer = this@ItchGame.developer
-            steamAppId = 0L
-            sizeBytes = 0L
-            version = null
-            unsupportedReason = when {
-                !pWindows -> unsupportedNoWindows
-                requiresPurchase -> unsupportedPaid(formatPrice())
-                else -> null
-            }
-            variants = emptyList()
-            summary = this@ItchGame.summary?.take(MAX_SUMMARY_CHARS)
-            storeUrl = this@ItchGame.storeUrl
-        }
-
-    fun toDetail(
-        uploads: List<ItchUpload>,
-        unsupportedNoWindows: String,
-        unsupportedPaid: (String) -> String = { "Paid ($it)" },
-    ): SourceGame = toSummary(unsupportedNoWindows, unsupportedPaid).apply {
-        if (requiresPurchase) {
-            unsupportedReason = unsupportedPaid(formatPrice())
-            variants = emptyList()
-            return@apply
-        }
-        val winUploads = uploads.filter { it.isWindowsRunnable }
-        if (winUploads.isEmpty()) {
-            unsupportedReason = unsupportedNoWindows
-            variants = emptyList()
-        } else {
-            unsupportedReason = null
-            val defaultId = ItchUpload.pickDefaultId(winUploads)
-            variants = winUploads.map { it.toVariant(isDefault = it.id == defaultId) }
-            sizeBytes = winUploads.firstOrNull { it.id == defaultId }?.sizeBytes ?: 0L
-        }
+    fun toSummary(unsupportedNoWindows: String): SourceGame = SourceGame().apply {
+        sourceGameId = this@ItchGame.sourceGameId
+        title = this@ItchGame.title.ifBlank { "Game #$id" }
+        developer = this@ItchGame.developer
+        steamAppId = 0L
+        sizeBytes = 0L
+        version = null
+        unsupportedReason = if (!pWindows) unsupportedNoWindows else null
+        variants = emptyList()
+        summary = this@ItchGame.summary?.take(MAX_SUMMARY_CHARS)
+        storeUrl = this@ItchGame.storeUrl
+        owned = !requiresPurchase
+        priceLabel = if (requiresPurchase) formatPrice() else null
     }
+
+    fun toDetail(uploads: List<ItchUpload>, unsupportedNoWindows: String): SourceGame =
+        toSummary(unsupportedNoWindows).apply {
+            if (requiresPurchase) {
+                variants = emptyList()
+                return@apply
+            }
+            val winUploads = uploads.filter { it.isWindowsRunnable }
+            if (winUploads.isEmpty()) {
+                unsupportedReason = unsupportedNoWindows
+                variants = emptyList()
+            } else {
+                unsupportedReason = null
+                val defaultId = ItchUpload.pickDefaultId(winUploads)
+                variants = winUploads.map { it.toVariant(isDefault = it.id == defaultId) }
+                sizeBytes = winUploads.firstOrNull { it.id == defaultId }?.sizeBytes ?: 0L
+            }
+        }
 
     companion object {
         private const val MAX_SUMMARY_CHARS = 240
@@ -251,6 +244,6 @@ internal object CatalogSlicer {
     private fun estimateBytes(g: SourceGame): Int {
         fun str(s: String?): Int = 16 + (s?.length ?: 0) * 2
         return 112 + str(g.sourceGameId) + str(g.title) + str(g.developer) +
-            str(g.version) + str(g.unsupportedReason) + str(g.summary) + str(g.storeUrl)
+            str(g.version) + str(g.unsupportedReason) + str(g.summary) + str(g.storeUrl) + str(g.priceLabel)
     }
 }

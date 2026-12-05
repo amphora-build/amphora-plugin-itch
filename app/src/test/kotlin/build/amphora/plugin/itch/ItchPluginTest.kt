@@ -233,13 +233,23 @@ class ItchPluginTest {
 
         val (found, hasMore) = client.searchGames("hit")
         assertFalse(hasMore)
-        // Asset pack (#403) is filtered out; #401 free is installable, #402 paid is marked purchase-required.
+        // Asset pack (#403) is filtered out; #401 free is owned & installable, #402 paid is unowned with priceLabel.
         assertEquals(listOf(401L, 402L), found.map { it.id })
-        val freeSummary = found[0].toSummary("No Windows") { "Buy $it" }
-        val paidSummary = found[1].toSummary("No Windows") { "Buy $it" }
+        val freeSummary = found[0].toSummary("No Windows")
+        val paidSummary = found[1].toSummary("No Windows")
+        assertTrue(freeSummary.owned)
+        assertNull(freeSummary.priceLabel)
         assertNull(freeSummary.unsupportedReason)
-        assertEquals("Buy $19.99", paidSummary.unsupportedReason)
+        assertFalse(paidSummary.owned)
+        assertEquals("$19.99", paidSummary.priceLabel)
+        assertNull(paidSummary.unsupportedReason)
         assertEquals("https://dev.itch.io/paid", paidSummary.storeUrl)
+
+        val paidDetail = found[1].toDetail(emptyList(), "No Windows")
+        assertFalse(paidDetail.owned)
+        assertEquals("$19.99", paidDetail.priceLabel)
+        assertNull(paidDetail.unsupportedReason)
+        assertTrue(paidDetail.variants.isEmpty())
     }
 
     @Test
