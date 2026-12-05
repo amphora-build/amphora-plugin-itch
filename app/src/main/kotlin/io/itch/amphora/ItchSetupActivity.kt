@@ -8,10 +8,14 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
+import android.text.method.PasswordTransformationMethod
+import android.text.method.SingleLineTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -115,8 +119,32 @@ class ItchSetupActivity : Activity() {
             },
         )
 
-        // API Key input
+        // API Key field label + masked input with show/hide toggle
         var hasError = false
+        var keyVisible = false
+        val labelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(6))
+        }
+        labelRow.addView(
+            TextView(this).apply {
+                text = getString(R.string.setup_api_key_label)
+                setTextColor(COLOR_TEXT_FAINT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.MONOSPACE
+                letterSpacing = 0.08f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            },
+        )
+        val toggleKeyView = TextView(this).apply {
+            text = getString(R.string.setup_show)
+            setTextColor(COLOR_ACCENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        labelRow.addView(toggleKeyView)
+        card.addView(labelRow, fullWidthParams())
+
         val keyInput = EditText(this).apply {
             hint = getString(R.string.setup_api_key_hint)
             setText(settings.apiKey.orEmpty())
@@ -124,8 +152,9 @@ class ItchSetupActivity : Activity() {
             setHintTextColor(COLOR_TEXT_FAINT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.MONOSPACE
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            maxLines = 1
+            transformationMethod = PasswordTransformationMethod.getInstance()
             setPadding(dp(12), dp(11), dp(12), dp(11))
             background = roundedBox(COLOR_SURFACE_SUNKEN, COLOR_HAIRLINE_STRONG, radiusDp = 10)
             setOnFocusChangeListener { _, focused ->
@@ -136,6 +165,18 @@ class ItchSetupActivity : Activity() {
                 }
                 background = roundedBox(COLOR_SURFACE_SUNKEN, stroke, radiusDp = 10)
             }
+        }
+        toggleKeyView.setOnClickListener {
+            keyVisible = !keyVisible
+            val pos = keyInput.selectionEnd
+            keyInput.transformationMethod = if (keyVisible) {
+                SingleLineTransformationMethod.getInstance()
+            } else {
+                PasswordTransformationMethod.getInstance()
+            }
+            keyInput.typeface = Typeface.MONOSPACE
+            if (pos >= 0) keyInput.setSelection(pos)
+            toggleKeyView.text = getString(if (keyVisible) R.string.setup_hide else R.string.setup_show)
         }
         card.addView(keyInput, fullWidthParams())
 
@@ -314,6 +355,10 @@ class ItchSetupActivity : Activity() {
         }
         root.addView(scroll, cardLp)
         setContentView(root)
+        window.insetsController?.let { controller ->
+            controller.hide(WindowInsets.Type.statusBars())
+            controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 
     override fun onDestroy() {

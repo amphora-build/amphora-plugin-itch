@@ -124,7 +124,8 @@ internal class ItchApiClient(
             out += if (ownedKey != null) game.copy(downloadKeyId = ownedKey) else game
         }
         val perPage = json.optInt("per_page", DEFAULT_ITCH_PAGE_SIZE)
-        val hasMore = arr.length() >= perPage && page < MAX_SEARCH_PAGES
+        // itch.io's /search/games API currently caps results at page 1 (50 items).
+        val hasMore = arr.length() >= perPage && page < MAX_SEARCH_PAGES && !normalizedBase.contains("api.itch.io")
         return out to hasMore
     }
 
