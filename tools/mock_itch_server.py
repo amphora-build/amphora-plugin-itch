@@ -159,6 +159,9 @@ def main() -> None:
                 1001: {
                     "id": 1001,
                     "title": "Amphora Demo",
+                    "short_text": "Fast 64-bit Windows verification build with case-folded data.",
+                    "url": "https://itch.io/amphora-demo",
+                    "min_price": 0,
                     "p_windows": True,
                     "cover_url": f"{b}/covers/1001.png",
                     "user": {"display_name": "Amphora Test"},
@@ -166,6 +169,9 @@ def main() -> None:
                 1002: {
                     "id": 1002,
                     "title": "Slow Resumable Demo",
+                    "short_text": "1 MB throttled Windows package for pause and crash-resume tests.",
+                    "url": "https://itch.io/slow-demo",
+                    "min_price": 0,
                     "p_windows": True,
                     "cover_url": f"{b}/covers/1002.png",
                     "user": {"display_name": "Amphora Test"},
@@ -173,6 +179,9 @@ def main() -> None:
                 1003: {
                     "id": 1003,
                     "title": "Linux Only Title",
+                    "short_text": "Non-Windows title verifying greyed-out state.",
+                    "url": "https://itch.io/linux-only",
+                    "min_price": 0,
                     "p_windows": False,
                     "cover_url": f"{b}/covers/1001.png",
                     "user": {"display_name": "Amphora Test"},
@@ -194,8 +203,14 @@ def main() -> None:
                     })
                 else:
                     self.send_json(200, {"per_page": 50, "owned_keys": []})
+            elif path == "/profile/collections":
+                self.send_json(200, {"collections": []})
             elif path == "/profile/games":
                 self.send_json(200, {"games": []})
+            elif path == "/search/games":
+                q = qs.get("query", [""])[0].lower()
+                matched = [g for g in games.values() if q in g["title"].lower() or q in g["short_text"].lower()]
+                self.send_json(200, {"page": 1, "per_page": 50, "games": matched})
             elif path.startswith("/games/") and path.endswith("/uploads"):
                 gid = int(path.split("/")[2])
                 if gid == 1001:

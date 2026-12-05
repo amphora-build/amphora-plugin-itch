@@ -58,8 +58,10 @@ internal class ItchApiClient(
     }
 
     /**
-     * Fetches the authenticated user's owned keys (paginated) plus any creator games, deduplicated
-     * by stable itch.io game ID (preserving `download_key_id` when present).
+     * Fetches the authenticated user's owned keys, collections and creator games, deduplicated by
+     * stable itch.io game ID (preserving `download_key_id` when present). When the user's personal
+     * library is empty, surfaces free Windows games/demos from `/search/games` so new accounts can
+     * immediately browse and install.
      */
     fun fetchLibrary(): List<ItchGame> {
         val byId = LinkedHashMap<Long, ItchGame>()
@@ -77,14 +79,60 @@ internal class ItchApiClient(
             val perPage = json.optInt("per_page", DEFAULT_ITCH_PAGE_SIZE)
             if (arr.length() < perPage) break
         }
-        // Also surface games uploaded by the signed-in account if owned-keys didn't already list them.
+        // Collections (how itch.io players bookmark free games into their library).
+        runCatching { getJson("/profile/collections") }.getOrNull()?.optJSONArray("collections")?.let { cols ->
+            for (i in 0 until minOf(cols.length(), MAX_COLLECTIONS)) {
+                val colId = cols.optJSONObject(i)?.optLong("id", 0L) ?: continue
+                if (colId <= 0L) continue
+                val colGames = runCatching { getJson("/collections/$colId/collection-games") }
+                    .getOrNull()
+                    ?.optJSONArray("collection_games")
+                    ?: continue
+                for (j in 0 until colGames.length()) {
+                    val gameObj = colGames.optJSONObject(j)?.optJSONObject("game") ?: continue
+                    val game = parseGame(gameObj, downloadKeyId = null) ?: continue
+                    byId.putIfAbsent(game.id, game)
+                }
+            }
+        }
+        // Creator's own uploaded games.
         runCatching { getJson("/profile/games") }.getOrNull()?.optJSONArray("games")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val game = arr.optJSONObject(i)?.let { parseGame(it, downloadKeyId = null) } ?: continue
                 byId.putIfAbsent(game.id, game)
             }
         }
+        // Brand-new account with empty library: surface free Windows games/demos so store isn't blank.
+        if (byId.isEmpty()) {
+            val featured = runCatching { searchGames("demo", page = 1, ownedKeyByGameId = emptyMap()).first }
+                .getOrDefault(emptyList())
+                .filter { it.pWindows && !it.requiresPurchase }
+            featured.forEach { byId.putIfAbsent(it.id, it) }
+        }
         return byId.values.toList()
+    }
+
+    /** Searches itch.io games matching [query] via `/search/games`, filtering out non-game asset packs. */
+    fun searchGames(
+        query: String,
+        page: Int = 1,
+        ownedKeyByGameId: Map<Long, Long> = emptyMap(),
+    ): Pair<List<ItchGame>, Boolean> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList<ItchGame>() to false
+        val json = getJson("/search/games?query=${encode(clean)}&page=${page.coerceAtLeast(1)}")
+        val arr = json.optJSONArray("games") ?: return emptyList<ItchGame>() to false
+        val out = ArrayList<ItchGame>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val game = parseGame(obj, downloadKeyId = null) ?: continue
+            if (game.classification.isNotEmpty() && game.classification != "game") continue
+            val ownedKey = ownedKeyByGameId[game.id]
+            out += if (ownedKey != null) game.copy(downloadKeyId = ownedKey) else game
+        }
+        val perPage = json.optInt("per_page", DEFAULT_ITCH_PAGE_SIZE)
+        val hasMore = arr.length() >= perPage && page < MAX_SEARCH_PAGES
+        return out to hasMore
     }
 
     fun fetchGame(gameId: Long, downloadKeyId: Long?): ItchGame? {
@@ -307,6 +355,10 @@ internal class ItchApiClient(
             stillCoverUrl = obj.optString("still_cover_url", "").ifBlank { null },
             pWindows = obj.optBoolean("p_windows", false) || "p_windows" in traits,
             downloadKeyId = downloadKeyId,
+            summary = obj.optString("short_text", "").trim().ifBlank { null },
+            storeUrl = obj.optString("url", "").trim().ifBlank { null },
+            minPriceCents = obj.optInt("min_price", 0).coerceAtLeast(0),
+            classification = obj.optString("classification", "game"),
         )
     }
 
@@ -334,6 +386,8 @@ internal class ItchApiClient(
         const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
         private const val MAX_REDIRECTS = 5
         private const val MAX_PAGES = 25
+        private const val MAX_COLLECTIONS = 10
+        private const val MAX_SEARCH_PAGES = 10
         private const val DEFAULT_ITCH_PAGE_SIZE = 50
         private const val USER_AGENT = "AmphoraItchPlugin/0.1"
     }

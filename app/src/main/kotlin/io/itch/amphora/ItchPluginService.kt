@@ -29,7 +29,7 @@ class ItchPluginService : GameSourcePluginService() {
     override val pluginId: String = PLUGIN_ID
     override val displayName: String get() = getString(R.string.plugin_name)
     override val implVersion: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0" }
-    override val capabilities: Int = Capability.CATALOG or Capability.INSTALL
+    override val capabilities: Int = Capability.CATALOG or Capability.INSTALL or Capability.SEARCH
 
     private val settings by lazy { ItchSettings(this) }
     private val installer by lazy { sharedInstaller(applicationContext) }
@@ -53,26 +53,51 @@ class ItchPluginService : GameSourcePluginService() {
     override fun onListGames(callerUid: Int, pageToken: String?, pageSize: Int): CatalogPage {
         val games = cachedLibrary(forceRefresh = pageToken == null)
         val unsupported = getString(R.string.unsupported_no_windows)
-        return CatalogSlicer.slice(games.map { it.toSummary(unsupported) }, pageToken, pageSize)
+        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
+        return CatalogSlicer.slice(games.map { it.toSummary(unsupported, paid) }, pageToken, pageSize)
+    }
+
+    override fun onSearchGames(callerUid: Int, query: String, pageToken: String?, pageSize: Int): CatalogPage {
+        val clean = query.trim()
+        if (clean.isEmpty()) return onListGames(callerUid, pageToken, pageSize)
+        val client = requireClient()
+        val ownedKeys = synchronized(cacheLock) {
+            cachedCatalog?.games?.mapNotNull { g -> g.downloadKeyId?.let { g.id to it } }?.toMap().orEmpty()
+        }
+        val itchPage = pageToken?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val (found, hasMore) = client.searchGames(clean, page = itchPage, ownedKeyByGameId = ownedKeys)
+        rememberGames(found)
+        val unsupported = getString(R.string.unsupported_no_windows)
+        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
+        val sliced = CatalogSlicer.slice(found.map { it.toSummary(unsupported, paid) }, null, pageSize)
+        if (hasMore && sliced.nextPageToken == null) {
+            sliced.nextPageToken = (itchPage + 1).toString()
+        } else {
+            sliced.nextPageToken = if (hasMore) (itchPage + 1).toString() else null
+        }
+        return sliced
     }
 
     override fun onGetGame(callerUid: Int, sourceGameId: String): SourceGame? {
         val gameId = sourceGameId.toLongOrNull() ?: return null
         val client = requireClient()
-        val cached = cachedLibrary(forceRefresh = false).firstOrNull { it.id == gameId }
-        val game = cached ?: client.fetchGame(gameId, downloadKeyId = null) ?: return null
+        val known = lookupKnownGame(gameId)
+        val game = known ?: client.fetchGame(gameId, downloadKeyId = null) ?: return null
+        rememberGames(listOf(game))
+        val paid: (String) -> String = { price -> getString(R.string.unsupported_paid, price) }
+        val unsupported = getString(R.string.unsupported_no_windows)
+        if (game.requiresPurchase) {
+            return game.toDetail(emptyList(), unsupported, paid)
+        }
         val uploads = client.fetchUploads(game.id, game.downloadKeyId)
-        return game.toDetail(uploads, getString(R.string.unsupported_no_windows))
+        return game.toDetail(uploads, unsupported, paid)
     }
 
     override fun onOpenArtwork(callerUid: Int, sourceGameId: String, kind: String): ParcelFileDescriptor? {
         if (kind != ArtworkKind.COVER && kind != ArtworkKind.ICON && kind != ArtworkKind.HERO) return null
         val gameId = sourceGameId.toLongOrNull() ?: return null
         val client = requireClient()
-        val coverUrl = cachedLibrary(forceRefresh = false)
-            .firstOrNull { it.id == gameId }
-            ?.preferredCoverUrl
-            ?: return null
+        val coverUrl = lookupKnownGame(gameId)?.preferredCoverUrl ?: return null
         // Returns the read end immediately (< 50 ms); network fetch runs on the pipe writer thread
         // and aborts cleanly on EPIPE if the host closes early (17 §3.3).
         return createArtworkPipe { out ->
@@ -99,7 +124,7 @@ class ItchPluginService : GameSourcePluginService() {
         val uploadId = req.variantId?.toLongOrNull()
             ?: fail(PluginError.CODE_NOT_FOUND, R.string.error_unknown_game)
         val client = requireClient()
-        val game = cachedLibrary(forceRefresh = false).firstOrNull { it.id == gameId }
+        val game = lookupKnownGame(gameId)
             ?: client.fetchGame(gameId, downloadKeyId = null)
             ?: fail(PluginError.CODE_NOT_FOUND, R.string.error_unknown_game)
         val uploads = client.fetchUploads(game.id, game.downloadKeyId)
@@ -146,7 +171,29 @@ class ItchPluginService : GameSourcePluginService() {
         synchronized(cacheLock) {
             cachedCatalog = CatalogSnapshot(key, base, now, fresh)
         }
+        rememberGames(fresh)
         return fresh
+    }
+
+    private fun lookupKnownGame(gameId: Long): ItchGame? {
+        synchronized(cacheLock) {
+            cachedCatalog?.games?.firstOrNull { it.id == gameId }?.let { return it }
+            knownById[gameId]?.let { return it }
+        }
+        return cachedLibrary(forceRefresh = false).firstOrNull { it.id == gameId }
+    }
+
+    private fun rememberGames(games: List<ItchGame>) = synchronized(cacheLock) {
+        for (g in games) {
+            val prev = knownById[g.id]
+            if (prev == null || (prev.downloadKeyId == null && g.downloadKeyId != null)) {
+                knownById[g.id] = g
+            }
+        }
+        while (knownById.size > MAX_KNOWN_GAMES) {
+            val oldest = knownById.keys.firstOrNull() ?: break
+            knownById.remove(oldest)
+        }
     }
 
     private fun fail(code: Int, messageRes: Int, retryable: Boolean = false): Nothing =
@@ -162,9 +209,11 @@ class ItchPluginService : GameSourcePluginService() {
     companion object {
         const val PLUGIN_ID = "io.itch"
         private const val CATALOG_TTL_MS = 60_000L
+        private const val MAX_KNOWN_GAMES = 512
 
         private val cacheLock = Any()
         private var cachedCatalog: CatalogSnapshot? = null
+        private val knownById = LinkedHashMap<Long, ItchGame>()
 
         private val executor = Executors.newCachedThreadPool { r ->
             Thread(r, "itch-install").apply { isDaemon = true }
@@ -173,6 +222,7 @@ class ItchPluginService : GameSourcePluginService() {
 
         fun invalidateCatalogCache() = synchronized(cacheLock) {
             cachedCatalog = null
+            knownById.clear()
         }
 
         fun isInstallRunning(installId: String): Boolean = shared?.isRunning(installId) == true

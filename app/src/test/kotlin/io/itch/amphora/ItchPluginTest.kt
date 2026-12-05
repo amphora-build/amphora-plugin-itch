@@ -196,6 +196,53 @@ class ItchPluginTest {
     }
 
     @Test
+    fun `ItchApiClient fetches collections, searches games and marks unowned paid titles`() {
+        val server = startServer { s ->
+            s.createContext("/profile/owned-keys") { ex ->
+                respond(ex, 200, """{"owned_keys":{},"per_page":50,"page":1}""")
+            }
+            s.createContext("/profile/collections") { ex ->
+                respond(ex, 200, """{"collections":[{"id":77,"title":"Free Favorites"}]}""")
+            }
+            s.createContext("/collections/77/collection-games") { ex ->
+                respond(
+                    ex,
+                    200,
+                    """{"collection_games":[{"game":{"id":301,"title":"Collected Free","short_text":"Cute indie","url":"https://dev.itch.io/free","min_price":0,"traits":["p_windows"]}}]}""",
+                )
+            }
+            s.createContext("/profile/games") { ex -> respond(ex, 200, """{"games":{}}""") }
+            s.createContext("/search/games") { ex ->
+                respond(
+                    ex,
+                    200,
+                    """{"page":1,"per_page":50,"games":[
+                        {"id":401,"title":"Free Hit","short_text":"Free platformer","url":"https://dev.itch.io/hit","min_price":0,"classification":"game","traits":["p_windows"]},
+                        {"id":402,"title":"Paid Hit","short_text":"Great RPG","url":"https://dev.itch.io/paid","min_price":1999,"classification":"game","traits":["p_windows"]},
+                        {"id":403,"title":"Sprite Pack","short_text":"Assets","url":"https://dev.itch.io/pack","min_price":0,"classification":"assets","traits":["p_windows"]}
+                    ]}""",
+                )
+            }
+        }
+        val client = ItchApiClient("http://127.0.0.1:${server.address.port}", "k")
+
+        val lib = client.fetchLibrary()
+        assertEquals(listOf(301L), lib.map { it.id })
+        assertEquals("Cute indie", lib.single().summary)
+        assertEquals("https://dev.itch.io/free", lib.single().storeUrl)
+
+        val (found, hasMore) = client.searchGames("hit")
+        assertFalse(hasMore)
+        // Asset pack (#403) is filtered out; #401 free is installable, #402 paid is marked purchase-required.
+        assertEquals(listOf(401L, 402L), found.map { it.id })
+        val freeSummary = found[0].toSummary("No Windows") { "Buy $it" }
+        val paidSummary = found[1].toSummary("No Windows") { "Buy $it" }
+        assertNull(freeSummary.unsupportedReason)
+        assertEquals("Buy $19.99", paidSummary.unsupportedReason)
+        assertEquals("https://dev.itch.io/paid", paidSummary.storeUrl)
+    }
+
+    @Test
     fun `installer downloads zip, extracts safely, verifies, and resumes across plugin restart`() {
         val zipBytes = buildZip(
             mapOf(
