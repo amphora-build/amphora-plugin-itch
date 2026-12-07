@@ -47,8 +47,10 @@ android {
     }
 }
 
+val amphoraPluginApiVersion = providers.gradleProperty("amphora.pluginApiVersion").getOrElse("0.2.0")
+
 dependencies {
-    implementation("build.amphora:amphora-plugin-api:0.2.0")
+    implementation("build.amphora:amphora-plugin-api:$amphoraPluginApiVersion")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

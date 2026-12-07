@@ -11,16 +11,22 @@ Standalone **itch.io** Companion Plugin APK (`build.amphora.plugin.itch`, plugin
 
 ## Build & Test
 
-1. Publish `amphora-plugin-api` to `~/.m2` from `amphora-steam`:
-   ```bash
-   ./gradlew :plugin-api:publishToMavenLocal
-   ```
-2. Build and test this plugin:
+`build.amphora:amphora-plugin-api` resolves directly from Maven Central (pre-releases `*-alpha.N` / `*-beta.N` / `*-rc.N` resolve from `https://maven.amphora.build`).
+
+1. Build and test this plugin:
    ```bash
    ./gradlew spotlessCheck testDebugUnitTest lint assembleDebug assembleRelease
    ```
-3. Run the Amphora Protocol v1.0 TCK on a connected device:
+   - Test an unpublished R2 preview API version:
+     ```bash
+     ./gradlew testDebugUnitTest assembleDebug -Pamphora.pluginApiVersion=0.3.0-alpha.1
+     ```
+   - Test a locally published `~/.m2` build:
+     ```bash
+     ./gradlew testDebugUnitTest assembleDebug -PuseMavenLocal=true
+     ```
+2. Run the Amphora Protocol v1.0 TCK on a connected device:
    ```bash
    adb install -r app/build/outputs/apk/debug/app-debug.apk
-   PLUGIN_PKG=build.amphora.plugin.itch ../amphora-steam/tools/device/plugin-tck.sh
+   PLUGIN_PKG=build.amphora.plugin.itch ../amphora/tools/device/plugin-tck.sh
    ```
