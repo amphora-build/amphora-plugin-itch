@@ -1,0 +1,172 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (defaults to v<versionName> from app/build.gradle.kts)"
+        type: string
+        required: false
+      dry_run:
+        description: "Build and verify the signed APK without publishing a GitHub Release"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.ref_name || inputs.tag || 'dispatch' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Validate tag, versionName, and signing secrets
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          KS_B64: ${{ secrets.ITCH_PLUGIN_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ITCH_PLUGIN_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ITCH_PLUGIN_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ITCH_PLUGIN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APP_VER=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)"/\1/p' app/build.gradle.kts)
+          if [ -z "$APP_VER" ]; then
+            echo "Could not parse versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            PUBLISH="true"
+          else
+            TAG="${INPUT_TAG:-v${APP_VER}}"
+            if [ "$DRY_RUN" = "true" ]; then PUBLISH="false"; else PUBLISH="true"; fi
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "Invalid release tag '$TAG'" >&2
+            exit 1
+          fi
+
+          if [ "${TAG#v}" != "$APP_VER" ]; then
+            echo "Tag '${TAG#v}' does not match app/build.gradle.kts versionName '$APP_VER'" >&2
+            exit 1
+          fi
+
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "Missing release signing secrets (ITCH_PLUGIN_KEYSTORE_BASE64, ITCH_PLUGIN_KEYSTORE_PASSWORD, ITCH_PLUGIN_KEY_ALIAS, ITCH_PLUGIN_KEY_PASSWORD)." >&2
+            echo "Refusing to ship a debug-signed plugin APK; changing keys breaks Amphora certificate pinning." >&2
+            exit 1
+          fi
+
+          PRERELEASE="false"
+          if [[ "$TAG" == *-* ]]; then PRERELEASE="true"; fi
+
+          {
+            echo "tag=$TAG"
+            echo "publish=$PUBLISH"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify format, tests, and lint
+        run: ./gradlew --console=plain spotlessCheck testDebugUnitTest lint
+
+      - name: Build and verify signed release APK
+        id: build
+        env:
+          KS_B64: ${{ secrets.ITCH_PLUGIN_KEYSTORE_BASE64 }}
+          ITCH_PLUGIN_KEYSTORE_PASSWORD: ${{ secrets.ITCH_PLUGIN_KEYSTORE_PASSWORD }}
+          ITCH_PLUGIN_KEY_ALIAS: ${{ secrets.ITCH_PLUGIN_KEY_ALIAS }}
+          ITCH_PLUGIN_KEY_PASSWORD: ${{ secrets.ITCH_PLUGIN_KEY_PASSWORD }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          KS_FILE="$RUNNER_TEMP/itch-plugin-release.jks"
+          trap 'rm -f "$KS_FILE"' EXIT
+          printf '%s' "$KS_B64" | base64 --decode > "$KS_FILE"
+          chmod 600 "$KS_FILE"
+
+          ITCH_PLUGIN_KEYSTORE_PATH="$KS_FILE" \
+            ./gradlew --console=plain :app:assembleRelease -Pamphora.requireReleaseSigning=true
+
+          OUT_DIR="$RUNNER_TEMP/release-assets"
+          mkdir -p "$OUT_DIR"
+          APK_NAME="amphora-plugin-itch-${TAG}.apk"
+          APK_PATH="$OUT_DIR/$APK_NAME"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_PATH"
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+          echo "$CERT_INFO"
+          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\)/\1/p' | head -n 1)
+
+          (cd "$OUT_DIR" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+          APK_SHA256=$(awk '{print $1}' "${APK_PATH}.sha256")
+
+          {
+            echo "apk_name=$APK_NAME"
+            echo "apk_path=$APK_PATH"
+            echo "sha_path=${APK_PATH}.sha256"
+            echo "apk_sha256=$APK_SHA256"
+            echo "cert_sha256=$CERT_SHA256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: amphora-plugin-itch-${{ steps.meta.outputs.tag }}-signed
+          path: |
+            ${{ steps.build.outputs.apk_path }}
+            ${{ steps.build.outputs.sha_path }}
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
+          APK_PATH: ${{ steps.build.outputs.apk_path }}
+          SHA_PATH: ${{ steps.build.outputs.sha_path }}
+          APK_SHA256: ${{ steps.build.outputs.apk_sha256 }}
+          CERT_SHA256: ${{ steps.build.outputs.cert_sha256 }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## amphora-plugin-itch ${TAG}
+
+          - **APK**: \`${APK_NAME}\`
+          - **APK SHA-256**: \`${APK_SHA256}\`
+          - **Signing Certificate SHA-256 (for Amphora pinning verification)**: \`${CERT_SHA256}\`
+          EOF
+
+          FLAGS=(--title "amphora-plugin-itch ${TAG}" --notes-file "$NOTES_FILE")
+          if [ "$PRERELEASE" = "true" ]; then FLAGS+=(--prerelease); fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" "$SHA_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" "$SHA_PATH" "${FLAGS[@]}"
+          fi

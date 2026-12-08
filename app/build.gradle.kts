@@ -23,6 +23,36 @@ android {
         localeFilters += setOf("en", "zh-rCN")
     }
 
+    val releaseKsPath = System.getenv("ITCH_PLUGIN_KEYSTORE_PATH")
+    val releaseKsPass = System.getenv("ITCH_PLUGIN_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("ITCH_PLUGIN_KEY_ALIAS")
+    val releaseKeyPass = System.getenv("ITCH_PLUGIN_KEY_PASSWORD")
+    val hasReleaseSigning =
+        !releaseKsPath.isNullOrBlank() &&
+            file(releaseKsPath).isFile &&
+            !releaseKsPass.isNullOrBlank() &&
+            !releaseKeyAlias.isNullOrBlank() &&
+            !releaseKeyPass.isNullOrBlank()
+    val requireReleaseSigning =
+        providers.gradleProperty("amphora.requireReleaseSigning").orNull == "true"
+    if (requireReleaseSigning && !hasReleaseSigning) {
+        error(
+            "amphora.requireReleaseSigning=true requires ITCH_PLUGIN_KEYSTORE_PATH (existing file), " +
+                "ITCH_PLUGIN_KEYSTORE_PASSWORD, ITCH_PLUGIN_KEY_ALIAS, and ITCH_PLUGIN_KEY_PASSWORD.",
+        )
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKsPath!!)
+                storePassword = releaseKsPass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -31,7 +61,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
